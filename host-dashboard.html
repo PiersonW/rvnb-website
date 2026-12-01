@@ -704,10 +704,14 @@
           </div>
           <div><label>Type of stay</label>
             <select class="f-stay-type">
-              <option value="paid" ${p.stay_type !== 'free' ? 'selected' : ''}>Paid stay</option>
               <option value="free" ${p.stay_type === 'free' ? 'selected' : ''}>Free stay (1 night, no hookups)</option>
+              <option value="paid" ${p.stay_type !== 'free' ? 'selected' : ''}>Paid stay</option>
             </select>
           </div>
+          <label class="full f-paid-confirm-wrap" style="display:${p.stay_type === 'free' ? 'none' : 'flex'}; align-items:flex-start; gap:10px; font-weight:normal; text-transform:none; letter-spacing:normal; font-size:13px; line-height:1.45;">
+            <input type="checkbox" class="f-paid-confirm" style="width:auto; margin-top:3px; flex-shrink:0;" ${p.paid_zoning_confirmed_at ? 'checked' : ''}>
+            <span>I've checked my city and county codes (and any HOA or lease), and paid overnight RV parking is allowed at this location. I hold any license or permit they require, and I'm responsible for any taxes on what I charge.</span>
+          </label>
           <div><label>Price per night ($, paid stays)</label><input type="number" class="f-price" min="1" value="${p.price_per_night ?? ''}"></div>
           <div><label>Spots available</label><input type="number" class="f-spots" value="${p.spots_available}"></div>
           <div><label>Earliest arrival</label><input type="time" class="f-arrival" value="${p.arrival_time}"></div>
@@ -790,6 +794,10 @@
         </div>
         <div class="save-msg main-save-msg">Saved!</div>
       `;
+      if(p.paid_zoning_confirmed_at) card.dataset.paidConfirmedAt = p.paid_zoning_confirmed_at;
+      card.querySelector('.f-stay-type').addEventListener('change', e => {
+        card.querySelector('.f-paid-confirm-wrap').style.display = e.target.value === 'free' ? 'none' : 'flex';
+      });
       container.appendChild(card);
       wireChipToggles(card);
     });
@@ -811,6 +819,13 @@
 
         const stay_type = card.querySelector('.f-stay-type').value === 'free' ? 'free' : 'paid';
         const price_per_night = stay_type === 'free' ? null : parseFloat(card.querySelector('.f-price').value);
+        const paidConfirmed = card.querySelector('.f-paid-confirm').checked;
+        if(stay_type === 'paid' && !paidConfirmed){
+          saveMsg.style.color = 'var(--red)';
+          saveMsg.textContent = 'To charge for stays, confirm that paid overnight RV parking is allowed at this location. Otherwise switch it to a free stay.';
+          saveMsg.style.display = 'block';
+          return;
+        }
         if(stay_type === 'paid' && (!price_per_night || price_per_night <= 0)){
           saveMsg.style.color = 'var(--red)';
           saveMsg.textContent = 'Price per night must be at least $1 — travelers can\'t book a $0 listing.';
@@ -829,6 +844,7 @@
           business_type: card.querySelector('.f-business-type').value || null,
           stay_type,
           price_per_night,
+          paid_zoning_confirmed_at: stay_type === 'paid' ? (card.dataset.paidConfirmedAt || new Date().toISOString()) : null,
           spots_available: parseInt(card.querySelector('.f-spots').value, 10),
           arrival_time: card.querySelector('.f-arrival').value,
           departure_time: card.querySelector('.f-departure').value,

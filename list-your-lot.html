@@ -40,6 +40,9 @@
   .how li::before{content:'✓'; position:absolute; left:0; color:var(--sign-green); font-weight:700;}
   .how b{color:var(--night);}
   .stay-choice{display:flex; flex-direction:column; gap:8px;}
+  .check-row{display:flex; align-items:flex-start; gap:10px; margin-top:10px; font-weight:normal; text-transform:none; letter-spacing:normal; font-size:14px; line-height:1.45; cursor:pointer;}
+  .check-row input{width:auto; margin-top:3px; flex-shrink:0;}
+  .check-row a{color:var(--sign-green); text-decoration:underline;}
   .stay-opt{display:flex; gap:10px; align-items:flex-start; border:2px solid var(--lane-dim); background:#fff; border-radius:10px; padding:12px 14px; cursor:pointer;
     font-family:'Inter',sans-serif; font-size:13px; text-transform:none; letter-spacing:normal; color:var(--asphalt-dark); margin:0;}
   .stay-opt input{width:auto; margin-top:3px; flex-shrink:0;}
@@ -137,10 +140,10 @@
     <h1>List your lot</h1>
     <p>Tell us about your space. We review every listing before it goes live — you'll typically hear back within a few days.</p>
     <ul class="how" id="how-it-works">
-      <li><b>Free to list.</b> You set the price and how many spots you have.</li>
+      <li><b>Free to list, free to host.</b> Offer one free night to RV travelers passing through. Guests are invited to shop or eat with you while they're there.</li>
+      <li><b>You approve every guest.</b> Each request comes to you first, and you choose how many spots you have.</li>
       <li><b>You pick the hours.</b> Set the earliest arrival and latest departure, so it can be just a quick overnight stop.</li>
-      <li><b>No hookups needed.</b> A flat, safe place to park is enough.</li>
-      <li><b>Guests book and pay online.</b> You get paid automatically after each stay.</li>
+      <li><b>No hookups needed.</b> Guests have self-contained RVs. A flat, safe place to park is enough.</li>
     </ul>
     <p class="hint" style="margin-top:12px;">Already have an account? <a href="#" id="login-link" style="color:var(--sign-green); font-weight:600;">Log in</a> · <a href="host-dashboard.html" style="color:var(--sign-green); font-weight:600;">Host dashboard</a></p>
   </div>
@@ -248,10 +251,14 @@
       <div>
         <label>Type of stay</label>
         <div class="stay-choice">
-          <label class="stay-opt"><input type="radio" name="stay_type" value="paid" checked><span><b>Paid stay</b>You set a nightly price. Guests pay online and you're paid automatically.</span></label>
-          <label class="stay-opt"><input type="radio" name="stay_type" value="free"><span><b>Free stay</b>No charge. One night per guest, self-contained RVs only (no hookups). Guests are asked to support your business, like buying something, but never required to.</span></label>
+          <label class="stay-opt"><input type="radio" name="stay_type" value="free" checked><span><b>Free stay (recommended)</b>No charge. One night per guest, self-contained RVs only (no hookups). Guests are asked to support your business, like buying something, but never required to.</span></label>
+          <label class="stay-opt"><input type="radio" name="stay_type" value="paid"><span><b>Paid stay</b>You set a nightly price. Guests pay online and you're paid automatically. Only if your city and county allow paid overnight RV parking at your property.</span></label>
         </div>
-        <div class="hint">Some counties treat paid RV stays as a campground. A free one-night stay is often simpler. Check your local rules.</div>
+        <div class="hint">Many cities and counties treat paid RV stays as a campground, which needs special zoning or a permit. A free one-night stay is usually simpler.</div>
+        <label id="paid-confirm-wrap" class="check-row" style="display:none;">
+          <input type="checkbox" id="paid_zoning_confirm">
+          <span>I've checked my city and county codes (and any HOA or lease), and paid overnight RV parking is allowed at this location. I hold any license or permit they require, and I'm responsible for any taxes on what I charge.</span>
+        </label>
       </div>
 
       <div class="row2">
@@ -305,6 +312,11 @@
         <div class="hint" id="referral-hint">Did someone from RVnB help you sign up? Enter their code.</div>
       </div>
     </fieldset>
+
+    <label class="check-row" style="margin-top:4px;">
+      <input type="checkbox" id="host_terms_confirm" required>
+      <span>I'm responsible for my property and for following every law, zoning code, permit, HOA rule and tax that applies to hosting overnight guests there. RVnB doesn't check zoning or inspect properties. I agree to the Host Responsibilities in the <a href="terms.html#host" target="_blank">Terms of Service</a>.</span>
+    </label>
 
     <button type="submit" id="submit-btn">Submit for review</button>
     <div class="msg" id="form-msg"></div>
@@ -395,6 +407,9 @@
     const free = stayType() === 'free';
     document.getElementById('price-wrap').style.display = free ? 'none' : '';
     document.getElementById('price_per_night').required = !free;
+    document.getElementById('paid-confirm-wrap').style.display = free ? 'none' : 'flex';
+    document.getElementById('paid_zoning_confirm').required = !free;
+    if(free) document.getElementById('paid_zoning_confirm').checked = false;
     const parking = document.getElementById('allows_24hr_parking');
     parking.closest('div').style.display = free ? 'none' : 'flex';
     if(free) parking.checked = false;
@@ -405,6 +420,7 @@
     }
   }
   document.querySelectorAll('input[name="stay_type"]').forEach(r => r.addEventListener('change', applyStayType));
+  applyStayType();
 
   // ============================================
   // ACCOUNT GATE — hosts must be logged in so listings tie to their account
@@ -490,7 +506,7 @@
     });
     tick('rule-preset', d.rules);
     tick('amenity-preset', d.amenities);
-    banner.textContent = `Here's a draft listing for ${data.business_name}. Check the price, spots and times, add a photo or two, then submit; you'll create a login at the end.`;
+    banner.textContent = `Here's a draft listing for ${data.business_name}. It's set up as a free one-night stay; you can switch it to paid if your local rules allow it. Check the spots and times, add a photo or two, then submit; you'll create a login at the end.`;
     banner.classList.add('show');
     document.querySelector('.intro h1').textContent = 'Your listing draft';
   }
@@ -534,6 +550,8 @@
     const draft = {
       fields,
       allows_24hr_parking: document.getElementById('allows_24hr_parking').checked,
+      paid_zoning_confirm: document.getElementById('paid_zoning_confirm').checked,
+      host_terms_confirm: document.getElementById('host_terms_confirm').checked,
       stay_type: stayType(),
       rules: Array.from(document.querySelectorAll('.rule-preset:checked')).map(cb => cb.dataset.value),
       amenities: Array.from(document.querySelectorAll('.amenity-preset:checked')).map(cb => cb.dataset.value),
@@ -552,6 +570,8 @@
     Object.entries(draft.fields || {}).forEach(([id, v]) => { const el = document.getElementById(id); if(el && v !== '') el.value = v; });
     document.getElementById('allows_24hr_parking').checked = !!draft.allows_24hr_parking;
     if(draft.stay_type) setStayType(draft.stay_type);
+    document.getElementById('paid_zoning_confirm').checked = !!draft.paid_zoning_confirm && stayType() === 'paid';
+    document.getElementById('host_terms_confirm').checked = !!draft.host_terms_confirm;
     const tickOnly = (cls, values) => document.querySelectorAll('.' + cls).forEach(cb => {
       cb.checked = (values || []).includes(cb.dataset.value);
       cb.closest('.preset-chip').classList.toggle('checked', cb.checked);
@@ -912,6 +932,8 @@
       max_rig_length_ft: document.getElementById('max_rig_length_ft').value ? parseInt(document.getElementById('max_rig_length_ft').value, 10) : null,
       stay_type: stayType(),
       price_per_night: stayType() === 'free' ? null : parseFloat(document.getElementById('price_per_night').value),
+      host_terms_accepted_at: new Date().toISOString(),
+      paid_zoning_confirmed_at: stayType() === 'paid' ? new Date().toISOString() : null,
       arrival_time: document.getElementById('arrival_time').value,
       departure_time: document.getElementById('departure_time').value,
       allows_24hr_parking: document.getElementById('allows_24hr_parking').checked,
