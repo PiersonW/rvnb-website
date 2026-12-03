@@ -327,6 +327,20 @@
   @media(max-width:700px){.rep-row{grid-template-columns:1fr 1fr;} .rep-row.head{display:none;}}
 </style>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "36911a5edb0f4bdf95ab6da85ceccd46"}'></script><!-- End Cloudflare Web Analytics -->
+<script>
+  // "Free stay", "$25/night", or a range for listings with site types.
+  function rvnbPriceLabel(p, freeText){
+    const types = Array.isArray(p.site_types) ? p.site_types : [];
+    if(types.length){
+      const prices = types.map(t => Number(t.price));
+      const min = Math.min(...prices), max = Math.max(...prices);
+      const m = v => '$' + (v % 1 === 0 ? v : v.toFixed(2));
+      if(max === 0) return freeText || 'Free stay';
+      return min === max ? `${m(min)}/night` : `${min === 0 ? 'Free' : m(min)}–${m(max)}/night`;
+    }
+    return p.stay_type === 'free' ? (freeText || 'Free stay') : `$${p.price_per_night}/night`;
+  }
+</script>
 </head>
 <body>
 
@@ -796,7 +810,7 @@
             <h3>${p.business_name}</h3>
             <div class="meta">
               <b>${p.address}, ${p.city}, ${p.state}</b><br>
-              ${p.business_type || '—'} · ${p.spots_available} spot(s) · ${p.stay_type === 'free' ? 'FREE STAY' : `$${p.price_per_night}/night`}<br>
+              ${p.business_type || '—'} · ${p.spots_available} spot(s) · ${rvnbPriceLabel(p, 'FREE STAY')}<br>
               Check-in ${formatTime12hr(p.arrival_time)} · Check-out ${formatTime12hr(p.departure_time)}<br>
               ${p.contact_name ? 'Contact: ' + p.contact_name + (p.contact_email ? ' (' + p.contact_email + ')' : '') : ''}
               ${p.referral_code ? `<br>Rep code: <b>${escapeHtml(p.referral_code)}</b>${p.rep_id ? '' : ' (no active rep has this code)'}` : ''}

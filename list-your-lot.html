@@ -8,6 +8,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="site-types.js"></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <style>
   :root{
@@ -238,7 +239,7 @@
       </div>
 
       <div class="row2">
-        <div>
+        <div id="spots-wrap">
           <label for="spots_available">Spots available</label>
           <input type="number" id="spots_available" min="1" value="1" required>
         </div>
@@ -261,6 +262,14 @@
         </label>
       </div>
 
+      <div id="multi-price-wrap" style="display:none;">
+        <label class="check-row" style="display:flex;">
+          <input type="checkbox" id="multi_price">
+          <span>My sites have different prices (for example, hookup sites cost more than dry sites)</span>
+        </label>
+        <div id="site-types-editor" style="display:none;"></div>
+      </div>
+
       <div class="row2">
         <div id="price-wrap">
           <label for="price_per_night">Price per night ($)</label>
@@ -272,9 +281,15 @@
         </div>
       </div>
 
-      <div>
-        <label for="departure_time">Latest departure</label>
-        <input type="time" id="departure_time" value="08:00" required>
+      <div class="row2">
+        <div>
+          <label for="departure_time">Latest departure</label>
+          <input type="time" id="departure_time" value="08:00" required>
+        </div>
+        <div id="max-nights-wrap">
+          <label for="max_nights">Longest stay (nights, optional)</label>
+          <input type="number" id="max_nights" min="1" max="90" step="1" placeholder="No limit">
+        </div>
       </div>
 
       <div style="display:flex; align-items:flex-start; gap:10px; margin-top:4px;">
@@ -403,10 +418,21 @@
     if(r) r.checked = true;
     applyStayType();
   }
+  function multiPrice(){
+    return stayType() === 'paid' && document.getElementById('multi_price').checked;
+  }
   function applyStayType(){
     const free = stayType() === 'free';
-    document.getElementById('price-wrap').style.display = free ? 'none' : '';
-    document.getElementById('price_per_night').required = !free;
+    const multi = multiPrice();
+    document.getElementById('multi-price-wrap').style.display = free ? 'none' : 'block';
+    const editor = document.getElementById('site-types-editor');
+    editor.style.display = multi ? 'block' : 'none';
+    if(multi && !editor.children.length) renderSiteTypesEditor(editor, []);
+    document.getElementById('spots-wrap').style.display = multi ? 'none' : '';
+    document.getElementById('spots_available').required = !multi;
+    document.getElementById('max-nights-wrap').style.display = free ? 'none' : '';
+    document.getElementById('price-wrap').style.display = (free || multi) ? 'none' : '';
+    document.getElementById('price_per_night').required = !free && !multi;
     document.getElementById('paid-confirm-wrap').style.display = free ? 'none' : 'flex';
     document.getElementById('paid_zoning_confirm').required = !free;
     if(free) document.getElementById('paid_zoning_confirm').checked = false;
@@ -420,6 +446,7 @@
     }
   }
   document.querySelectorAll('input[name="stay_type"]').forEach(r => r.addEventListener('change', applyStayType));
+  document.getElementById('multi_price').addEventListener('change', applyStayType);
   applyStayType();
 
   // ============================================
@@ -495,6 +522,13 @@
     set('spots_available', d.spots_available);
     set('max_rig_length_ft', d.max_rig_length_ft);
     set('price_per_night', d.price_per_night);
+    set('max_nights', d.max_nights);
+    if(Array.isArray(d.site_types) && d.site_types.length){
+      setStayType('paid');
+      document.getElementById('multi_price').checked = true;
+      renderSiteTypesEditor(document.getElementById('site-types-editor'), d.site_types);
+      applyStayType();
+    }
     set('arrival_time', d.arrival_time);
     set('departure_time', d.departure_time);
     set('rules', d.rules_note);
@@ -519,7 +553,7 @@
   const DRAFT_KEY = 'rvnb_listing_draft';
   const PENDING_KEY = 'rvnb_listing_pending_submit';
   const DRAFT_FIELDS = ['business_name','contact_name','contact_email','address','city','state','business_type',
-    'spots_available','max_rig_length_ft','price_per_night','arrival_time','departure_time','rules','amenities','referral_code'];
+    'spots_available','max_rig_length_ft','price_per_night','max_nights','arrival_time','departure_time','rules','amenities','referral_code'];
   let restoredPhotos = [];
 
   function photoDb(){
@@ -553,6 +587,12 @@
       paid_zoning_confirm: document.getElementById('paid_zoning_confirm').checked,
       host_terms_confirm: document.getElementById('host_terms_confirm').checked,
       stay_type: stayType(),
+      multi_price: document.getElementById('multi_price').checked,
+      site_types: document.getElementById('multi_price').checked
+        ? Array.from(document.querySelectorAll('#site-types-editor .st-row')).map(r => ({
+            id: r.dataset.id, name: r.querySelector('.st-name').value,
+            count: r.querySelector('.st-count').value, price: r.querySelector('.st-price').value }))
+        : null,
       rules: Array.from(document.querySelectorAll('.rule-preset:checked')).map(cb => cb.dataset.value),
       amenities: Array.from(document.querySelectorAll('.amenity-preset:checked')).map(cb => cb.dataset.value),
     };
@@ -570,6 +610,11 @@
     Object.entries(draft.fields || {}).forEach(([id, v]) => { const el = document.getElementById(id); if(el && v !== '') el.value = v; });
     document.getElementById('allows_24hr_parking').checked = !!draft.allows_24hr_parking;
     if(draft.stay_type) setStayType(draft.stay_type);
+    if(draft.multi_price && draft.site_types){
+      document.getElementById('multi_price').checked = true;
+      renderSiteTypesEditor(document.getElementById('site-types-editor'), draft.site_types);
+      applyStayType();
+    }
     document.getElementById('paid_zoning_confirm').checked = !!draft.paid_zoning_confirm && stayType() === 'paid';
     document.getElementById('host_terms_confirm').checked = !!draft.host_terms_confirm;
     const tickOnly = (cls, values) => document.querySelectorAll('.' + cls).forEach(cb => {
@@ -853,6 +898,12 @@
       showMsg('Please add at least one photo of the parking area.', 'error');
       return;
     }
+    let siteTypes = null;
+    if(multiPrice()){
+      const r = readSiteTypesEditor(document.getElementById('site-types-editor'));
+      if(r.error){ showMsg(r.error, 'error'); return; }
+      siteTypes = r.types;
+    }
 
     // Not signed in yet: save what they typed and ask for a login now.
     if(!currentUser){
@@ -928,10 +979,13 @@
       latitude: coords.lat,
       longitude: coords.lon,
       business_type: document.getElementById('business_type').value,
-      spots_available: parseInt(document.getElementById('spots_available').value, 10),
+      spots_available: siteTypes ? siteTypesSummary(siteTypes).spots : parseInt(document.getElementById('spots_available').value, 10),
+      site_types: siteTypes,
+      max_nights: stayType() === 'free' ? 1 : (parseInt(document.getElementById('max_nights').value, 10) || null),
       max_rig_length_ft: document.getElementById('max_rig_length_ft').value ? parseInt(document.getElementById('max_rig_length_ft').value, 10) : null,
-      stay_type: stayType(),
-      price_per_night: stayType() === 'free' ? null : parseFloat(document.getElementById('price_per_night').value),
+      stay_type: siteTypes ? (siteTypesSummary(siteTypes).anyPaid ? 'paid' : 'free') : stayType(),
+      price_per_night: siteTypes ? siteTypesSummary(siteTypes).minPaid
+        : stayType() === 'free' ? null : parseFloat(document.getElementById('price_per_night').value),
       host_terms_accepted_at: new Date().toISOString(),
       paid_zoning_confirmed_at: stayType() === 'paid' ? new Date().toISOString() : null,
       arrival_time: document.getElementById('arrival_time').value,
@@ -1003,7 +1057,7 @@
           `Contact: ${payload.contact_name} (${payload.contact_email})\n` +
           `Address: ${payload.address}, ${payload.city}, ${payload.state}\n` +
           `Type: ${payload.business_type}\n` +
-          `${payload.stay_type === 'free' ? 'FREE STAY' : 'Price: $' + payload.price_per_night + '/night'} · ${payload.spots_available} spot(s)\n\n` +
+          `${payload.site_types ? 'Sites: ' + payload.site_types.map(t => `${t.name} x${t.count} ${Number(t.price) > 0 ? '$' + t.price : 'free'}`).join(', ') : payload.stay_type === 'free' ? 'FREE STAY' : 'Price: $' + payload.price_per_night + '/night'} · ${payload.spots_available} spot(s)\n\n` +
           `Review it: https://tryrvnb.com/admin.html`
       })
     }).catch(() => {}); // notification failure shouldn't block the user's success message

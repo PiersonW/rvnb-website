@@ -188,6 +188,20 @@
   header a, header a.back{color:var(--cta) !important;}
 </style>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "36911a5edb0f4bdf95ab6da85ceccd46"}'></script><!-- End Cloudflare Web Analytics -->
+<script>
+  // "Free stay", "$25/night", or a range for listings with site types.
+  function rvnbPriceLabel(p, freeText){
+    const types = Array.isArray(p.site_types) ? p.site_types : [];
+    if(types.length){
+      const prices = types.map(t => Number(t.price));
+      const min = Math.min(...prices), max = Math.max(...prices);
+      const m = v => '$' + (v % 1 === 0 ? v : v.toFixed(2));
+      if(max === 0) return freeText || 'Free stay';
+      return min === max ? `${m(min)}/night` : `${min === 0 ? 'Free' : m(min)}–${m(max)}/night`;
+    }
+    return p.stay_type === 'free' ? (freeText || 'Free stay') : `$${p.price_per_night}/night`;
+  }
+</script>
 </head>
 <body>
 
@@ -378,7 +392,7 @@
         <div class="info">
           <h4>${escapeHtml(p.business_name)}</h4>
           <div class="addr">${escapeHtml(`${p.address}, ${p.city}, ${p.state}`)}</div>
-          <div class="price">${p.stay_type === 'free' ? 'Free stay' : `$${p.price_per_night}/night`}</div>
+          <div class="price">${rvnbPriceLabel(p)}</div>
         </div>
       `;
 
@@ -508,7 +522,7 @@
           ${thumb}
           <h3>${escapeHtml(p.business_name)}</h3>
           <div>${escapeHtml(`${p.city}, ${p.state}`)}</div>
-          <div class="price">${p.stay_type === 'free' ? 'Free stay' : `$${p.price_per_night}/night`}</div>
+          <div class="price">${rvnbPriceLabel(p)}</div>
           <div class="meta">${p.spots_available} spot(s) · check-in ${formatTime12hr(p.arrival_time)} · check-out ${formatTime12hr(p.departure_time)}</div>
           <a href="listing.html?id=${p.id}&from=map" style="display:inline-block; margin-top:8px; background:#1F4D39; color:#BFE3CF; padding:6px 12px; border-radius:10px; font-size:12px; font-weight:700; text-decoration:none; text-transform:uppercase;">View &amp; Book</a>
         </div>
@@ -539,7 +553,9 @@
 
   function matchesFilters(data){
     if(activeTypeFilter && String(data.business_type || '').toLowerCase() !== activeTypeFilter) return false;
-    const nightly = data.stay_type === 'free' ? 0 : Number(data.price_per_night);
+    const nightly = Array.isArray(data.site_types) && data.site_types.length
+      ? Math.min(...data.site_types.map(t => Number(t.price)))
+      : data.stay_type === 'free' ? 0 : Number(data.price_per_night);
     if(activeMinPrice !== null && nightly < activeMinPrice) return false;
     if(activeMaxPrice !== null && nightly > activeMaxPrice) return false;
     // A listing with no stated limit is assumed to fit any rig

@@ -9,6 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="site-types.js"></script>
 <script src="push-subscribe.js"></script>
 <style>
   :root{
@@ -712,8 +713,14 @@
             <input type="checkbox" class="f-paid-confirm" style="width:auto; margin-top:3px; flex-shrink:0;" ${p.paid_zoning_confirmed_at ? 'checked' : ''}>
             <span>I've checked my city and county codes (and any HOA or lease), and paid overnight RV parking is allowed at this location. I hold any license or permit they require, and I'm responsible for any taxes on what I charge.</span>
           </label>
-          <div><label>Price per night ($, paid stays)</label><input type="number" class="f-price" min="1" value="${p.price_per_night ?? ''}"></div>
-          <div><label>Spots available</label><input type="number" class="f-spots" value="${p.spots_available}"></div>
+          <label class="full f-multi-wrap" style="display:${p.stay_type === 'free' && !(p.site_types && p.site_types.length) ? 'none' : 'flex'}; align-items:flex-start; gap:10px; font-weight:normal; text-transform:none; letter-spacing:normal; font-size:13px; line-height:1.45;">
+            <input type="checkbox" class="f-multi" style="width:auto; margin-top:3px; flex-shrink:0;" ${p.site_types && p.site_types.length ? 'checked' : ''}>
+            <span>My sites have different prices (for example, hookup sites cost more than dry sites)</span>
+          </label>
+          <div class="full f-site-types" style="display:none;"></div>
+          <div class="f-price-wrap"><label>Price per night ($, paid stays)</label><input type="number" class="f-price" min="1" value="${p.price_per_night ?? ''}"></div>
+          <div class="f-spots-wrap"><label>Spots available</label><input type="number" class="f-spots" value="${p.spots_available}"></div>
+          <div class="f-maxnights-wrap"><label>Longest stay (nights)</label><input type="number" class="f-maxnights" min="1" max="90" placeholder="No limit" value="${p.max_nights ?? ''}"></div>
           <div><label>Earliest arrival</label><input type="time" class="f-arrival" value="${p.arrival_time}"></div>
           <div><label>Latest departure</label><input type="time" class="f-departure" value="${p.departure_time}"></div>
           <div class="full" style="display:flex; align-items:flex-start; gap:10px;">
@@ -795,9 +802,24 @@
         <div class="save-msg main-save-msg">Saved!</div>
       `;
       if(p.paid_zoning_confirmed_at) card.dataset.paidConfirmedAt = p.paid_zoning_confirmed_at;
-      card.querySelector('.f-stay-type').addEventListener('change', e => {
-        card.querySelector('.f-paid-confirm-wrap').style.display = e.target.value === 'free' ? 'none' : 'flex';
-      });
+      const applyPriceMode = () => {
+        const free = card.querySelector('.f-stay-type').value === 'free';
+        const multi = !free && card.querySelector('.f-multi').checked;
+        card.querySelector('.f-paid-confirm-wrap').style.display = free ? 'none' : 'flex';
+        card.querySelector('.f-multi-wrap').style.display = free ? 'none' : 'flex';
+        const editor = card.querySelector('.f-site-types');
+        editor.style.display = multi ? 'block' : 'none';
+        if(multi && !editor.children.length) renderSiteTypesEditor(editor, p.site_types || []);
+        card.querySelector('.f-price-wrap').style.display = (free || multi) ? 'none' : '';
+        card.querySelector('.f-spots-wrap').style.display = multi ? 'none' : '';
+        card.querySelector('.f-maxnights-wrap').style.display = free ? 'none' : '';
+      };
+      // A listing whose sites are all free is stored as stay_type 'free';
+      // keep it in "paid stay / different prices" mode so its sites show.
+      if(p.site_types && p.site_types.length) card.querySelector('.f-stay-type').value = 'paid';
+      card.querySelector('.f-stay-type').addEventListener('change', applyPriceMode);
+      card.querySelector('.f-multi').addEventListener('change', applyPriceMode);
+      applyPriceMode();
       container.appendChild(card);
       wireChipToggles(card);
     });
@@ -817,8 +839,25 @@
           return;
         }
 
-        const stay_type = card.querySelector('.f-stay-type').value === 'free' ? 'free' : 'paid';
-        const price_per_night = stay_type === 'free' ? null : parseFloat(card.querySelector('.f-price').value);
+        let stay_type = card.querySelector('.f-stay-type').value === 'free' ? 'free' : 'paid';
+        let price_per_night = stay_type === 'free' ? null : parseFloat(card.querySelector('.f-price').value);
+        let spots_available = parseInt(card.querySelector('.f-spots').value, 10);
+        let site_types = null;
+        if(stay_type === 'paid' && card.querySelector('.f-multi').checked){
+          const r = readSiteTypesEditor(card.querySelector('.f-site-types'));
+          if(r.error){
+            saveMsg.style.color = 'var(--red)';
+            saveMsg.textContent = r.error;
+            saveMsg.style.display = 'block';
+            return;
+          }
+          site_types = r.types;
+          const sum = siteTypesSummary(site_types);
+          spots_available = sum.spots;
+          price_per_night = sum.minPaid;
+          if(!sum.anyPaid) stay_type = 'free';
+        }
+        const max_nights = stay_type === 'free' && !site_types ? 1 : (parseInt(card.querySelector('.f-maxnights').value, 10) || null);
         const paidConfirmed = card.querySelector('.f-paid-confirm').checked;
         if(stay_type === 'paid' && !paidConfirmed){
           saveMsg.style.color = 'var(--red)';
@@ -826,7 +865,7 @@
           saveMsg.style.display = 'block';
           return;
         }
-        if(stay_type === 'paid' && (!price_per_night || price_per_night <= 0)){
+        if(stay_type === 'paid' && !site_types && (!price_per_night || price_per_night <= 0)){
           saveMsg.style.color = 'var(--red)';
           saveMsg.textContent = 'Price per night must be at least $1 — travelers can\'t book a $0 listing.';
           saveMsg.style.display = 'block';
@@ -845,7 +884,9 @@
           stay_type,
           price_per_night,
           paid_zoning_confirmed_at: stay_type === 'paid' ? (card.dataset.paidConfirmedAt || new Date().toISOString()) : null,
-          spots_available: parseInt(card.querySelector('.f-spots').value, 10),
+          spots_available,
+          site_types,
+          max_nights,
           arrival_time: card.querySelector('.f-arrival').value,
           departure_time: card.querySelector('.f-departure').value,
           allows_24hr_parking: card.querySelector('.f-24hr').checked,
@@ -1133,7 +1174,7 @@
         </div>
         <div class="meta">
           <b>${b.partners ? b.partners.business_name : ''}</b><br>
-          ${formatDate(b.check_in)} → ${formatDate(b.check_out)} · ${b.is_free_stay ? 'Free stay' : `You receive: $${b.host_payout ? Number(b.host_payout).toFixed(2) : Number(b.total_price).toFixed(2)}`}<br>
+          ${b.site_type_name ? `Site: <b>${escapeHtml(b.site_type_name)}</b><br>` : ''}${formatDate(b.check_in)} → ${formatDate(b.check_out)} · ${b.is_free_stay ? 'Free stay' : `You receive: $${b.host_payout ? Number(b.host_payout).toFixed(2) : Number(b.total_price).toFixed(2)}`}<br>
           ${escapeHtml(b.guest_email)}${b.guest_phone ? ' · ' + escapeHtml(b.guest_phone) : ''}
           ${Number(b.refunded_amount) > 0 ? `<div style="font-size:12px; color:#2D6A4F; margin-top:6px; font-weight:600;">Refunded $${Number(b.refunded_amount).toFixed(2)}${b.cancelled_by ? ' · cancelled by ' + b.cancelled_by : ''}</div>` : (b.status === 'cancelled' && b.cancelled_by ? `<div style="font-size:12px; color:#888; margin-top:6px;">Cancelled by ${b.cancelled_by}${b.payment_status === 'paid' ? ' · not refunded' : ''}</div>` : '')}
           ${b.payout_status === 'paid' ? `<div style="font-size:12px; color:#2D6A4F; margin-top:6px; font-weight:600;">Paid out $${Number(b.payout_amount).toFixed(2)} on ${formatDate(String(b.paid_out_at).slice(0, 10))}${Number(b.payout_reversed_amount) > 0 ? ` ($${Number(b.payout_reversed_amount).toFixed(2)} taken back after a refund)` : ''}</div>`

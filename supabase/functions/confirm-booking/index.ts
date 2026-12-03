@@ -65,7 +65,7 @@ async function sendEmail(resendKey: string | undefined, to: string, subject: str
 type RequestInfo = {
   bookingId: string; partnerId: string; listingName: string;
   guestName: string; guestEmail: string; checkIn: string; checkOut: string;
-  totalCharged: number; isFree: boolean;
+  totalCharged: number; isFree: boolean; siteName?: string | null;
 };
 
 // "Request received" to the guest and "new request" to the host.
@@ -87,11 +87,12 @@ async function sendRequestEmails(adminClient: any, resendKey: string | undefined
       <table style="border-collapse:collapse; margin:14px 0;">
         <tr><td style="padding:4px 12px 4px 0; color:#555;">Location</td><td><b>${spot}</b></td></tr>
         <tr><td style="padding:4px 12px 4px 0; color:#555;">Address</td><td>${esc(`${listing?.address}, ${listing?.city}, ${listing?.state}`)}</td></tr>
+        ${r.siteName ? `<tr><td style="padding:4px 12px 4px 0; color:#555;">Site</td><td>${esc(r.siteName)}</td></tr>` : ''}
         <tr><td style="padding:4px 12px 4px 0; color:#555;">Dates</td><td>${dates}</td></tr>
         <tr><td style="padding:4px 12px 4px 0; color:#555;">Total</td><td>${r.isFree ? 'Free' : `$${r.totalCharged.toFixed(2)}`}</td></tr>
       </table>
       ${r.isFree
-        ? `<p>This is a free stay for self-contained RVs (no hookups). If you can, support the host by buying something while you're there.</p>`
+        ? `<p>This is a free stay for self-contained RVs${r.siteName ? '' : ' (no hookups)'}. If you can, support the host by buying something while you're there.</p>`
         : `<p>Your card is held, not charged, until the host accepts.</p>`}
       <p>Need to cancel? <a href="${cancelLink}">Cancel this trip</a> — no account needed.</p>
     `);
@@ -103,7 +104,7 @@ async function sendRequestEmails(adminClient: any, resendKey: string | undefined
     if (hostProfile?.email) {
       hostEmail = sendEmail(resendKey, hostProfile.email,
         `New ${r.isFree ? 'free stay' : 'booking'} request — ${listing.business_name}`,
-        `<p>Hi,</p><p>You have a new ${r.isFree ? 'free stay ' : 'booking '}request from <b>${esc(r.guestName)}</b> for ${dates}.</p><p>Log into your <a href="https://tryrvnb.com/host-dashboard.html">host dashboard</a> to confirm or decline.</p>`);
+        `<p>Hi,</p><p>You have a new ${r.isFree ? 'free stay ' : 'booking '}request from <b>${esc(r.guestName)}</b>${r.siteName ? ` for the <b>${esc(r.siteName)}</b>` : ''}, ${dates}.</p><p>Log into your <a href="https://tryrvnb.com/host-dashboard.html">host dashboard</a> to confirm or decline.</p>`);
     }
   }
   await Promise.all([guestEmail, hostEmail]);
@@ -115,7 +116,7 @@ async function sendRequestEmails(adminClient: any, resendKey: string | undefined
 // anything to the host.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 async function requestFreeStay(req: Request, body: any, adminClient: any, resendKey: string | undefined) {
-  const { partnerId, checkIn, checkOut, guestName, guestEmail, guestPhone, termsAccepted } = body;
+  const { partnerId, checkIn, checkOut, guestName, guestEmail, guestPhone, termsAccepted, siteTypeId } = body;
   if (!partnerId || !ISO_DATE.test(checkIn || '') || !ISO_DATE.test(checkOut || '')) {
     return json({ error: 'Please refresh the page and try again.' }, 400);
   }
@@ -147,11 +148,24 @@ async function requestFreeStay(req: Request, body: any, adminClient: any, resend
   }
 
   const { data: listing } = await adminClient
-    .from('partners').select('id, business_name, status, stay_type').eq('id', partnerId).single();
+    .from('partners').select('id, business_name, status, stay_type, site_types').eq('id', partnerId).single();
   if (!listing || listing.status !== 'approved') {
     return json({ error: 'This listing is not currently available for booking.' }, 400);
   }
-  if (listing.stay_type !== 'free') {
+  // A listing with site types can mix free and paid sites; only a free site
+  // (price 0) can be requested here.
+  const siteTypes: { id: string; name: string; price: number }[] =
+    Array.isArray(listing.site_types) ? listing.site_types : [];
+  let site: { id: string; name: string; price: number } | null = null;
+  if (siteTypes.length > 0) {
+    site = siteTypes.find((t) => t.id === siteTypeId) || null;
+    if (!site) {
+      return json({ error: 'This listing has more than one kind of site. Choose a site at tryrvnb.com.' }, 400);
+    }
+    if (Number(site.price) > 0) {
+      return json({ error: 'That site is a paid site. Please refresh the page and try again.' }, 400);
+    }
+  } else if (listing.stay_type !== 'free') {
     return json({ error: 'This listing is a paid stay. Please refresh the page and try again.' }, 400);
   }
 
@@ -173,6 +187,8 @@ async function requestFreeStay(req: Request, body: any, adminClient: any, resend
       payment_status: 'unpaid',
       payout_status: 'not_owed',
       is_free_stay: true,
+      site_type_id: site ? site.id : null,
+      site_type_name: site ? site.name : null,
       terms_accepted_at: new Date().toISOString(),
     })
     .select('id')
@@ -185,7 +201,7 @@ async function requestFreeStay(req: Request, body: any, adminClient: any, resend
 
   await sendRequestEmails(adminClient, resendKey, {
     bookingId: booking.id, partnerId: listing.id, listingName: listing.business_name,
-    guestName, guestEmail, checkIn, checkOut, totalCharged: 0, isFree: true,
+    guestName, guestEmail, checkIn, checkOut, totalCharged: 0, isFree: true, siteName: site?.name ?? null,
   });
   return json({ success: true, bookingId: booking.id, free: true });
 }
@@ -265,6 +281,8 @@ Deno.serve(async (req) => {
         guest_phone: m.guest_phone || null,
         traveler_id: m.traveler_id || null,
         payment_intent_id: paymentIntentId,
+        site_type_id: m.site_type_id || null,
+        site_type_name: m.site_type_name || null,
         status: 'pending',
         payment_status: 'authorized',
         terms_accepted_at: m.terms_accepted_at || new Date().toISOString(),
@@ -294,6 +312,7 @@ Deno.serve(async (req) => {
       bookingId: booking.id, partnerId: m.partner_id, listingName: m.listing_name,
       guestName: m.guest_name, guestEmail: m.guest_email,
       checkIn: m.check_in, checkOut: m.check_out, totalCharged, isFree: false,
+      siteName: m.site_type_name || null,
     });
 
     return json({

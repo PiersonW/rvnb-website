@@ -55,6 +55,7 @@ async function sendConfirmationEmail(resendKey: string | undefined, b: any): Pro
     <table style="border-collapse:collapse; margin:14px 0;">
       ${row('Location', `<b>${esc(p.business_name)}</b>`)}
       ${row('Address', esc(`${p.address}, ${p.city}, ${p.state}`))}
+      ${b.site_type_name ? row('Site', esc(b.site_type_name)) : ''}
       ${row('Check-in date', formatDate(b.check_in))}
       ${row('Check-out date', formatDate(b.check_out))}
       ${p.allows_24hr_parking ? '' : row('Arrive after', formatTime12hr(p.arrival_time)) + row('Leave by', formatTime12hr(p.departure_time))}
@@ -64,7 +65,7 @@ async function sendConfirmationEmail(resendKey: string | undefined, b: any): Pro
     ${b.is_free_stay ? '' : p.allows_24hr_parking
       ? `<p><b>24-hour parking.</b> This is a designated RV spot — you're welcome to stay parked for the full length of your booking without leaving and returning daily.</p>`
       : `<p><b>⚠ Daily departure required.</b> Even for multi-night stays, your vehicle must leave the lot by <b>${formatTime12hr(p.departure_time)}</b> each morning and may not return until <b>${formatTime12hr(p.arrival_time)}</b> that evening — every night of your stay, not just once.</p>`}
-    ${b.is_free_stay ? `<p><b>Free stay.</b> Self-contained RVs only; there are no hookups. If you can, support the host by buying something while you're there.</p>` : ''}
+    ${b.is_free_stay ? `<p><b>Free stay.</b> Self-contained RVs only${b.site_type_name ? '' : '; there are no hookups'}. If you can, support the host by buying something while you're there.</p>` : ''}
     <p>Safe travels!</p>`;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -107,7 +108,7 @@ Deno.serve(async (req) => {
     // Look up the booking and its listing's host
     const { data: booking, error: bookingErr } = await adminClient
       .from('bookings')
-      .select('id, payment_intent_id, payment_status, status, is_free_stay, guest_name, guest_email, check_in, check_out, total_charged, partners(host_id, business_name, address, city, state, arrival_time, departure_time, allows_24hr_parking, rules)')
+      .select('id, payment_intent_id, payment_status, status, is_free_stay, site_type_name, guest_name, guest_email, check_in, check_out, total_charged, partners(host_id, business_name, address, city, state, arrival_time, departure_time, allows_24hr_parking, rules)')
       .eq('id', bookingId)
       .single();
     if (bookingErr || !booking) return json({ error: 'Booking not found' }, 404);

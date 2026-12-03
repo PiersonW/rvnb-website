@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { partnerId, checkIn, checkOut, guestName, guestEmail, guestPhone, termsAccepted } = await req.json();
+    const { partnerId, checkIn, checkOut, guestName, guestEmail, guestPhone, termsAccepted, siteTypeId } = await req.json();
 
     if (!partnerId || !checkIn || !checkOut) {
       return json({ error: 'Please refresh the page and try again.' }, 400);
@@ -86,16 +86,33 @@ Deno.serve(async (req) => {
 
     const { data: listing } = await adminClient
       .from('partners')
-      .select('id, business_name, status, price_per_night, spots_available, stay_type')
+      .select('id, business_name, status, price_per_night, spots_available, stay_type, site_types, max_nights')
       .eq('id', partnerId)
       .single();
     if (!listing || listing.status !== 'approved') {
       return json({ error: 'This listing is not currently available for booking.' }, 400);
     }
-    if (listing.stay_type === 'free') {
+    if (listing.max_nights && nights > listing.max_nights) {
+      return json({ error: `This host allows stays of up to ${listing.max_nights} night${listing.max_nights === 1 ? '' : 's'}.` }, 400);
+    }
+
+    // Listings with site types (e.g. dry sites free, 50-amp hookup $20): the
+    // guest picks one, and its price is the nightly rate.
+    const siteTypes: { id: string; name: string; count: number; price: number }[] =
+      Array.isArray(listing.site_types) ? listing.site_types : [];
+    let site: { id: string; name: string; count: number; price: number } | null = null;
+    if (siteTypes.length > 0) {
+      site = siteTypes.find((t) => t.id === siteTypeId) || null;
+      if (!site) {
+        return json({ error: 'This listing has more than one kind of site. Choose a site at tryrvnb.com.' }, 400);
+      }
+      if (!(Number(site.price) > 0)) {
+        return json({ error: 'That site is free. Please refresh the page and try again.' }, 400);
+      }
+    } else if (listing.stay_type === 'free') {
       return json({ error: 'This is a free stay. Request it at tryrvnb.com.' }, 400);
     }
-    const price = Number(listing.price_per_night);
+    const price = Number(site ? site.price : listing.price_per_night);
     if (!(price > 0)) {
       return json({ error: 'This listing has no price set.' }, 400);
     }
@@ -111,15 +128,19 @@ Deno.serve(async (req) => {
     if (blocked && blocked > 0) {
       return json({ error: 'The host has blocked those dates. Please choose different dates.' }, 409);
     }
-    const { count: overlapping } = await adminClient
+    let overlapQuery = adminClient
       .from('bookings')
       .select('id', { count: 'exact', head: true })
       .eq('partner_id', partnerId)
       .neq('status', 'cancelled')
       .lt('check_in', checkOut)
       .gt('check_out', checkIn);
-    if ((overlapping ?? 0) >= (listing.spots_available ?? 1)) {
-      return json({ error: 'This listing is fully booked for those dates. Please choose different dates.' }, 409);
+    if (site) overlapQuery = overlapQuery.eq('site_type_id', site.id);
+    const { count: overlapping } = await overlapQuery;
+    if ((overlapping ?? 0) >= (site ? site.count : (listing.spots_available ?? 1))) {
+      return json({ error: site
+        ? `The ${site.name} is fully booked for those dates. Please choose different dates or another site.`
+        : 'This listing is fully booked for those dates. Please choose different dates.' }, 409);
     }
 
     // Same formulas as listing.html's price breakdown.
@@ -137,7 +158,7 @@ Deno.serve(async (req) => {
     params.append('capture_method', 'manual');
     params.append('automatic_payment_methods[enabled]', 'true');
     params.append('receipt_email', guestEmail);
-    params.append('description', `${listing.business_name}: ${checkIn} to ${checkOut}`);
+    params.append('description', `${listing.business_name}${site ? ` (${site.name})` : ''}: ${checkIn} to ${checkOut}`);
     const meta: Record<string, string> = {
       rvnb_booking: '1',
       listing_name: String(listing.business_name).slice(0, 450),
@@ -146,6 +167,8 @@ Deno.serve(async (req) => {
       check_out: checkOut,
       nights: String(nights),
       price_per_night: String(price),
+      site_type_id: site ? site.id : '',
+      site_type_name: site ? String(site.name).slice(0, 60) : '',
       amount_cents: String(amountCents),
       traveler_id: travelerId,
       guest_name: String(guestName).trim().slice(0, 200),

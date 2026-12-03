@@ -127,6 +127,17 @@
   form, .success-modal{background:#fff !important; color:var(--night) !important; border:1px solid var(--lane-dim);}
   form h2, .success-modal h3{color:var(--cta) !important;}
   form label{color:var(--asphalt);}
+  .site-list{display:flex; flex-direction:column; gap:8px;}
+  .site-opt{display:flex; align-items:center; gap:10px; border:1.5px solid #d9dde3; border-radius:10px; padding:10px 12px; cursor:pointer; font-family:inherit; font-size:14px; text-transform:none; letter-spacing:0; opacity:1; margin:0; color:var(--night);}
+  .site-opt input{width:auto; margin:0; flex-shrink:0;}
+  .site-opt .site-name{flex:1; min-width:0;}
+  .site-opt .site-price{font-weight:700; white-space:nowrap;}
+  .site-opt .site-full{display:block; font-size:12px; color:#a4472b; font-weight:600;}
+  .site-opt.is-full{opacity:0.55;}
+  .site-opt:has(input:checked){border-color:var(--cta); background:var(--tint);}
+  .sites-table{margin:0 0 24px; border:1px solid #e3e6ea; border-radius:12px; overflow:hidden;}
+  .sites-table div{display:flex; justify-content:space-between; gap:12px; padding:10px 14px; font-size:14px; border-top:1px solid #eef0f3;}
+  .sites-table div:first-child{border-top:none;}
   form input, form select, form textarea{background:#fff !important; border:1.5px solid #CFDAD3 !important; color:var(--night) !important;}
   .pb-row.pb-total{color:var(--cta) !important; border-top-color:var(--lane-dim) !important;}
   .success-modal .checkmark{background:var(--tint) !important; color:var(--cta) !important;}
@@ -163,6 +174,12 @@
       <div><b>Max rig length</b><span id="l-length"></span></div>
       <div id="l-arrival-box"><b>Earliest arrival</b><span id="l-arrival"></span></div>
       <div id="l-departure-box"><b>Latest departure</b><span id="l-departure"></span></div>
+      <div id="l-maxnights-box" style="display:none;"><b>Longest stay</b><span id="l-maxnights"></span></div>
+    </div>
+
+    <div id="l-sites-box" style="display:none;">
+      <h2 style="font-size:18px; margin-bottom:10px;">Sites</h2>
+      <div class="sites-table" id="l-sites"></div>
     </div>
 
     <div class="rules-box" id="l-rules-box" style="display:none;">
@@ -188,6 +205,10 @@
       <div style="position:absolute; left:-9999px;" aria-hidden="true">
         <label for="website">Leave this field blank</label>
         <input type="text" id="website" name="website" tabindex="-1" autocomplete="off">
+      </div>
+      <div id="site-picker" style="display:none;">
+        <label>Choose a site</label>
+        <div class="site-list" id="site-list"></div>
       </div>
       <div class="row2">
         <div>
@@ -335,20 +356,21 @@
     document.getElementById('l-type').textContent = data.business_type || 'RV Parking';
     document.getElementById('l-name').textContent = data.business_name;
     document.getElementById('l-address').textContent = `${data.address}, ${data.city}, ${data.state}`;
-    isFreeStay = data.stay_type === 'free';
-    document.getElementById('l-price').textContent = isFreeStay ? 'Free stay · 1 night' : `$${data.price_per_night} / night`;
-    if(isFreeStay){
-      document.getElementById('booking-heading').textContent = 'Request a Free Stay';
-      document.getElementById('submit-btn').textContent = 'Request Free Stay';
-      document.getElementById('card-note').textContent = 'No payment needed. The host approves each request, and you\'ll get an email when they do.';
-      const fn = document.getElementById('free-stay-notice');
-      fn.style.display = 'block';
-      fn.innerHTML = `<b>Free one-night stay.</b> For self-contained RVs only; there are no hookups. It's free, but please support ${escapeHtml(data.business_name)} if you can, like buying something while you're there. That's suggested, never required.`;
-    }
+    siteTypes = Array.isArray(data.site_types) ? data.site_types : [];
+    isFreeStay = siteTypes.length ? false : data.stay_type === 'free';
+    document.getElementById('l-price').textContent = siteTypes.length
+      ? sitePriceRange(siteTypes)
+      : (isFreeStay ? 'Free stay · 1 night' : `$${data.price_per_night} / night`);
+    if(siteTypes.length) renderSiteTypes();
+    applyBookingMode();
     document.getElementById('l-spots').textContent = data.spots_available;
     document.getElementById('l-length').textContent = data.max_rig_length_ft ? data.max_rig_length_ft + ' ft' : 'No limit specified';
     document.getElementById('l-arrival').textContent = formatTime12hr(data.arrival_time);
     document.getElementById('l-departure').textContent = formatTime12hr(data.departure_time);
+    if(data.max_nights){
+      document.getElementById('l-maxnights-box').style.display = '';
+      document.getElementById('l-maxnights').textContent = data.max_nights === 1 ? '1 night' : `${data.max_nights} nights`;
+    }
 
     const turnoverNotice = document.getElementById('daily-turnover-notice');
     if(data.allows_24hr_parking){
@@ -360,7 +382,7 @@
       turnoverNotice.style.background = 'var(--tint)';
       turnoverNotice.style.color = 'var(--cta)';
       turnoverNotice.innerHTML = `<b>✓ 24-hour parking.</b> This is a designated RV spot — you're welcome to stay parked here for the full length of your booking without leaving and returning daily.`;
-    } else if(data.stay_type === 'free'){
+    } else if(data.stay_type === 'free' || data.max_nights === 1){
       turnoverNotice.style.background = '#FDF1DC';
       turnoverNotice.style.color = '#7A4E0E';
       turnoverNotice.innerHTML = `<b>Arrive after ${formatTime12hr(data.arrival_time)}, leave by ${formatTime12hr(data.departure_time)}</b> the next morning.`;
@@ -429,6 +451,13 @@
   }
 
   async function loadBookedDates(){
+    if(siteTypes.length){
+      const { data: full } = await supabaseClient.rpc('listing_site_full_nights', { p_partner_id: listing.id });
+      siteFullNights = {};
+      (full || []).forEach(r => {
+        (siteFullNights[r.site_type_id] = siteFullNights[r.site_type_id] || new Set()).add(r.night);
+      });
+    }
     const { data, error } = await supabaseClient
       .from('bookings')
       .select('check_in, check_out')
@@ -479,6 +508,92 @@
 
   let currentPricing = null;
   let isFreeStay = false;
+  let siteTypes = [];          // [{id, name, count, price}], empty = one price for the listing
+  let selectedSite = null;
+  let siteFullNights = {};     // site id -> Set of 'YYYY-MM-DD' nights that are full
+
+  const money = n => Number(n) % 1 === 0 ? `$${Number(n)}` : `$${Number(n).toFixed(2)}`;
+  function sitePriceRange(types){
+    const prices = types.map(t => Number(t.price));
+    const min = Math.min(...prices), max = Math.max(...prices);
+    if(max === 0) return 'Free stay · 1 night';
+    if(min === max) return `${money(min)} / night`;
+    return `${min === 0 ? 'Free' : money(min)} – ${money(max)} / night`;
+  }
+
+  function renderSiteTypes(){
+    document.getElementById('l-sites-box').style.display = 'block';
+    document.getElementById('l-sites').innerHTML = siteTypes.map(t => `
+      <div><span>${escapeHtml(t.name)} <span style="color:#777;">· ${t.count} site${t.count === 1 ? '' : 's'}</span></span>
+      <b>${Number(t.price) > 0 ? money(t.price) + ' / night' : 'Free'}</b></div>`).join('');
+    document.getElementById('site-picker').style.display = 'block';
+    document.getElementById('site-list').innerHTML = siteTypes.map((t, i) => `
+      <label class="site-opt" data-site="${escapeHtml(t.id)}">
+        <input type="radio" name="site_type" value="${escapeHtml(t.id)}" ${i === 0 ? 'checked' : ''}>
+        <span class="site-name">${escapeHtml(t.name)}<span class="site-full" style="display:none;">Full on your dates</span></span>
+        <span class="site-price">${Number(t.price) > 0 ? money(t.price) + '/night' : 'Free'}</span>
+      </label>`).join('');
+    document.querySelectorAll('input[name="site_type"]').forEach(r => r.addEventListener('change', () => {
+      selectSite(r.value);
+      calcTotal();
+    }));
+    selectSite(siteTypes[0].id);
+  }
+
+  function selectSite(id){
+    selectedSite = siteTypes.find(t => t.id === id) || null;
+    isFreeStay = !!selectedSite && !(Number(selectedSite.price) > 0);
+    applyBookingMode();
+    // Free sites are one night: snap check-out to the day after check-in.
+    const ci = document.getElementById('check_in').value;
+    if(isFreeStay && ci){
+      const d = new Date(ci + 'T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() + 1);
+      document.getElementById('check_out').value = d.toISOString().slice(0, 10);
+    }
+  }
+
+  // Heading, button and notes for a free request vs a paid booking.
+  function applyBookingMode(){
+    const fn = document.getElementById('free-stay-notice');
+    const name = listing ? escapeHtml(listing.business_name) : 'the host';
+    if(isFreeStay){
+      document.getElementById('booking-heading').textContent = 'Request a Free Stay';
+      document.getElementById('submit-btn').textContent = 'Request Free Stay';
+      document.getElementById('card-note').textContent = 'No payment needed. The host approves each request, and you\'ll get an email when they do.';
+      fn.style.display = 'block';
+      fn.innerHTML = selectedSite
+        ? `<b>Free one-night stay.</b> For self-contained RVs; this site has no hookups. It's free, but please support ${name} if you can, like buying something while you're there. That's suggested, never required.`
+        : `<b>Free one-night stay.</b> For self-contained RVs only; there are no hookups. It's free, but please support ${name} if you can, like buying something while you're there. That's suggested, never required.`;
+    } else {
+      document.getElementById('booking-heading').textContent = 'Request to Book';
+      document.getElementById('submit-btn').textContent = 'Request to Book';
+      document.getElementById('card-note').textContent = 'Your card will be authorized now but not charged until the host confirms. If declined, you\'re never charged.';
+      fn.style.display = 'none';
+    }
+  }
+
+  function nightsBetween(ci, co){
+    const out = [];
+    const d = new Date(ci + 'T00:00:00Z');
+    while(d.toISOString().slice(0, 10) < co){
+      out.push(d.toISOString().slice(0, 10));
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    return out;
+  }
+
+  // Marks site types that are full on the chosen dates.
+  function markFullSites(ci, co){
+    if(!siteTypes.length) return;
+    const nights = ci && co && co > ci ? nightsBetween(ci, co) : [];
+    document.querySelectorAll('.site-opt').forEach(el => {
+      const full = siteFullNights[el.dataset.site];
+      const isFull = !!full && nights.some(n => full.has(n));
+      el.classList.toggle('is-full', isFull);
+      el.querySelector('.site-full').style.display = isFull ? 'block' : 'none';
+    });
+  }
   let blockedRanges = [];
   let bookedRanges = [];
 
@@ -490,6 +605,12 @@
       if(ci <= b.end_date && co > b.start_date){
         return `blocked by the host from ${formatDate(b.start_date)} to ${formatDate(b.end_date)}`;
       }
+    }
+    if(selectedSite){
+      const full = siteFullNights[selectedSite.id];
+      const hit = full && nightsBetween(ci, co).find(n => full.has(n));
+      if(hit) return `full for the ${selectedSite.name} on the night of ${formatDate(hit)}`;
+      return null;
     }
     if(listing && listing.spots_available <= 1){
       for(const bk of bookedRanges){
@@ -516,6 +637,7 @@
     }
     const nights = Math.round((new Date(co) - new Date(ci)) / 86400000);
     const validNights = nights > 0 ? nights : 0;
+    markFullSites(ci, co);
 
     if(validNights === 0){
       breakdown.style.display = 'none';
@@ -550,7 +672,17 @@
       return;
     }
 
-    const subtotal = validNights * listing.price_per_night;
+    if(listing.max_nights && validNights > listing.max_nights){
+      breakdown.style.display = 'none';
+      cardWrap.style.display = 'none';
+      dateError.style.display = 'block';
+      dateError.textContent = `This host allows stays of up to ${listing.max_nights} night${listing.max_nights === 1 ? '' : 's'}.`;
+      currentPricing = null;
+      return;
+    }
+
+    const nightly = selectedSite ? Number(selectedSite.price) : Number(listing.price_per_night);
+    const subtotal = validNights * nightly;
     const travelerFee = subtotal * TRAVELER_FEE_RATE;
     const taxAmount = (subtotal + travelerFee) * TAX_RATE;
     const totalCharged = subtotal + travelerFee + taxAmount;
@@ -563,7 +695,7 @@
 
     breakdown.style.display = 'flex';
     cardWrap.style.display = 'block';
-    document.getElementById('pb-nights-label').textContent = `${validNights} night${validNights !== 1 ? 's' : ''} × $${listing.price_per_night}/night`;
+    document.getElementById('pb-nights-label').textContent = `${selectedSite ? selectedSite.name + ': ' : ''}${validNights} night${validNights !== 1 ? 's' : ''} × ${money(nightly)}/night`;
     document.getElementById('pb-subtotal').textContent = '$' + subtotal.toFixed(2);
     document.getElementById('pb-fee').textContent = '$' + travelerFee.toFixed(2);
     document.getElementById('pb-tax').textContent = '$' + taxAmount.toFixed(2);
@@ -581,7 +713,7 @@
     coEl.min = todayStr;
     ciEl.addEventListener('change', () => {
       if(ciEl.value) coEl.min = ciEl.value;
-      if(isFreeStay && ciEl.value){
+      if((isFreeStay || (listing && listing.max_nights === 1)) && ciEl.value){
         const d = new Date(ciEl.value + 'T00:00:00Z');
         d.setUTCDate(d.getUTCDate() + 1);
         coEl.value = d.toISOString().slice(0, 10);
@@ -663,7 +795,7 @@
       msg.className = 'msg show';
       msg.textContent = '';
       const { data: freeData, error: freeError } = await supabaseClient.functions.invoke('confirm-booking', {
-        body: { freeStay: true, partnerId: listing.id, checkIn: ci, checkOut: co, guestName, guestEmail, guestPhone, termsAccepted: true }
+        body: { freeStay: true, partnerId: listing.id, siteTypeId: selectedSite ? selectedSite.id : undefined, checkIn: ci, checkOut: co, guestName, guestEmail, guestPhone, termsAccepted: true }
       });
       if(freeError || !freeData || freeData.error){
         let errorBody = freeData;
@@ -673,7 +805,7 @@
         const reason = errorBody?.reason;
         msg.className = 'msg show error';
         msg.textContent = reason === 'fully_booked'
-          ? 'Sorry, this spot is already taken that night. Please choose a different date.'
+          ? (selectedSite ? `Sorry, the ${selectedSite.name} is already taken that night. Choose another site or date.` : 'Sorry, this spot is already taken that night. Please choose a different date.')
           : reason === 'blocked'
             ? 'Sorry, the host has blocked that date. Please choose a different date.'
             : 'Could not send your request: ' + (errorBody?.error || freeError?.message || 'unknown error');
@@ -697,6 +829,7 @@
     const { data: piData, error: piError } = await supabaseClient.functions.invoke('create-payment-intent', {
       body: {
         partnerId: listing.id,
+        siteTypeId: selectedSite ? selectedSite.id : undefined,
         checkIn: ci,
         checkOut: co,
         guestName: guestName,
@@ -790,7 +923,7 @@
     msg.className = 'msg show success';
     msg.textContent = 'Request sent!';
 
-    const turnoverLine = isFreeStay
+    const turnoverLine = (isFreeStay || listing.max_nights === 1)
       ? `Arrive after ${formatTime12hr(listing.arrival_time)} and leave by ${formatTime12hr(listing.departure_time)} the next morning.`
       : listing.allows_24hr_parking
       ? 'This is a 24-hour parking spot, so there\'s no daily departure to worry about — stay parked for your whole visit.'
@@ -827,6 +960,7 @@
           `Listing: ${listing.business_name} (${listing.city}, ${listing.state})\n` +
           `Guest: ${guestName} (${guestEmail})` +
           `${guestPhone ? ' · ' + guestPhone : ''}\n` +
+          (selectedSite ? `Site: ${selectedSite.name}\n` : '') +
           `Dates: ${ci} → ${co}\n` +
           (isFreeStay ? `FREE STAY (no payment)\n\n` : `Traveler pays: $${currentPricing.totalCharged.toFixed(2)} · Host receives: $${currentPricing.hostPayout.toFixed(2)}\n\n`) +
           `Review it: https://tryrvnb.com/admin.html`
@@ -838,6 +972,12 @@
     document.getElementById('card-field-wrap').style.display = 'none';
     cardElement.clear();
     currentPricing = null;
+    if(siteTypes.length){
+      document.querySelector('input[name="site_type"]').checked = true;
+      selectSite(siteTypes[0].id);
+      markFullSites();
+      loadBookedDates();
+    }
     submitBtn.disabled = false;
     submitBtn.textContent = isFreeStay ? 'Request Free Stay' : 'Request to Book';
   }
