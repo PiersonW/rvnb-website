@@ -272,6 +272,9 @@
     background:#fff; border:none; border-radius:14px; box-shadow:0 2px 10px rgba(11,18,32,0.06); padding:14px 18px; margin-bottom:10px;
   }
   .waitlist-info h4{font-size:15px; margin-bottom:2px;}
+  .listing-preview-link{color:inherit; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px;}
+  .listing-preview-link:hover{color:var(--sign-green);}
+  .btn-view-listing{display:inline-block; background:#fff; color:var(--sign-green); border:1.5px solid var(--sign-green); padding:8px 14px; border-radius:10px; font-weight:700; font-size:14px; text-decoration:none; margin-right:6px;}
   .waitlist-info .meta{font-size:12px;}
   .state-pill{
     font-family:'JetBrains Mono',monospace; font-size:10px; text-transform:uppercase;
@@ -807,7 +810,7 @@
       card.innerHTML = `
         <div class="card-top">
           <div>
-            <h3>${p.business_name}</h3>
+            <h3><a class="listing-preview-link" href="listing.html?id=${p.id}&from=admin" target="_blank" rel="noopener">${escapeHtml(p.business_name)}</a></h3>
             <div class="meta">
               <b>${p.address}, ${p.city}, ${p.state}</b><br>
               ${p.business_type || '—'} · ${p.spots_available} spot(s) · ${rvnbPriceLabel(p, 'FREE STAY')}<br>
@@ -820,6 +823,7 @@
           <span class="status ${p.status}">${p.status}</span>
         </div>
         <div class="card-actions">
+          <a class="btn-view-listing" href="listing.html?id=${p.id}&from=admin" target="_blank" rel="noopener">View listing</a>
           ${p.status !== 'approved' ? `<button class="btn-approve" data-id="${p.id}" data-status="approved">${p.status === 'deleted' ? 'Restore' : 'Approve'}</button>` : ''}
           ${p.status !== 'paused' && p.status !== 'deleted' && p.status !== 'waitlist' ? `<button class="btn-pause" data-id="${p.id}" data-status="paused">Pause</button>` : ''}
           <button class="btn-edit-address" data-id="${p.id}">Edit Address</button>
@@ -2221,7 +2225,7 @@
     const joined = p.created_at ? new Date(p.created_at).toLocaleDateString() : '';
     row.innerHTML = `
       <div class="waitlist-info">
-        <h4>${p.business_name || '(no name)'}</h4>
+        <h4><a class="listing-preview-link" href="listing.html?id=${p.id}&from=admin" target="_blank" rel="noopener">${escapeHtml(p.business_name || '(no name)')}</a></h4>
         <div class="meta">
           ${p.contact_name ? p.contact_name + ' · ' : ''}${p.contact_email || ''}${p.contact_phone ? ' · ' + p.contact_phone : ''}<br>
           ${p.address ? p.address + ', ' : ''}${p.city || ''} · Joined ${joined}
@@ -2229,6 +2233,7 @@
         <span class="state-pill">${(p.state || '—').toUpperCase()}</span>
       </div>
       <div class="waitlist-actions">
+        <a class="btn-view-listing" href="listing.html?id=${p.id}&from=admin" target="_blank" rel="noopener">View listing</a>
         <button class="btn-approve-waitlist" data-id="${p.id}">Move to Review Queue</button>
       </div>
     `;

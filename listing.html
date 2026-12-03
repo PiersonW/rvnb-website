@@ -166,6 +166,8 @@
       <div class="price-tag" id="l-price"></div>
     </div>
 
+    <div id="preview-banner" style="display:none; background:#FDF1DC; color:#7A4E0E; border:1.5px solid #E8C98A; padding:12px 14px; border-radius:10px; font-size:14px; line-height:1.5; margin:0 0 16px;"></div>
+
     <div class="photo-gallery" id="l-photos" style="display:none;"></div>
     <div class="no-photos" id="l-no-photos" style="display:none;">No photos yet — check with the host for more details.</div>
 
@@ -350,6 +352,14 @@
       return;
     }
     listing = data;
+    // Admin (or the host) previewing a listing that isn't live yet.
+    if(data.status && data.status !== 'approved'){
+      const banner = document.getElementById('preview-banner');
+      banner.style.display = 'block';
+      const statusText = { pending: 'waiting for review', waitlist: 'on the waitlist', paused: 'paused', rejected: 'rejected', deleted: 'removed' }[data.status] || data.status;
+      banner.innerHTML = `<b>Preview: this listing is ${escapeHtml(statusText)}.</b> Travelers can't see or book it until it's approved. This is how the page will look.`;
+      document.title = 'Preview: ' + data.business_name + ' — RVnB';
+    }
     document.getElementById('loading').style.display = 'none';
     document.getElementById('content').style.display = 'block';
 
