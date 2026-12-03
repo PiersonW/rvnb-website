@@ -9,6 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="photo-utils.js"></script>
 <script src="push-subscribe.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
@@ -272,6 +273,17 @@
     background:#fff; border:none; border-radius:14px; box-shadow:0 2px 10px rgba(11,18,32,0.06); padding:14px 18px; margin-bottom:10px;
   }
   .waitlist-info h4{font-size:15px; margin-bottom:2px;}
+  .admin-photos{margin-top:14px; border-top:1px solid #eef0f3; padding-top:12px;}
+  .admin-photos-head{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; font-size:13px; font-weight:700;}
+  .admin-photo-grid{display:flex; flex-wrap:wrap; gap:8px;}
+  .admin-photo{position:relative; width:96px; height:72px; border-radius:8px; overflow:hidden; background:#eef0f3;}
+  .admin-photo img{width:100%; height:100%; object-fit:cover; display:block;}
+  .admin-photo .ph-remove{position:absolute; top:3px; right:3px; width:22px; height:22px; border-radius:50%; border:none; background:rgba(0,0,0,0.65); color:#fff; font-size:14px; line-height:22px; padding:0; cursor:pointer;}
+  .admin-photo .ph-main{position:absolute; left:3px; bottom:3px; border:none; border-radius:6px; background:rgba(0,0,0,0.65); color:#fff; font-size:10px; padding:2px 6px; cursor:pointer;}
+  .admin-photo .ph-main.is-main{background:var(--sign-green); cursor:default;}
+  .btn-add-photos{display:inline-block; background:var(--sign-green); color:#fff; padding:7px 12px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer;}
+  .btn-add-photos.disabled{opacity:0.5; pointer-events:none;}
+  .admin-photo-msg{font-size:12px; margin-top:8px; display:none;}
   .listing-preview-link{color:inherit; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px;}
   .listing-preview-link:hover{color:var(--sign-green);}
   .btn-view-listing{display:inline-block; background:#fff; color:var(--sign-green); border:1.5px solid var(--sign-green); padding:8px 14px; border-radius:10px; font-weight:700; font-size:14px; text-decoration:none; margin-right:6px;}
@@ -804,6 +816,89 @@
     return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   }
 
+  // Photos on a listing card: the admin can add photos for a host (e.g. ones
+  // they emailed), remove them, and pick the main one. Uploads are resized
+  // to 1280px JPEG first. Max 5, same as hosts.
+  const MAX_LISTING_PHOTOS = 5;
+  function renderAdminPhotos(box, p){
+    const urls = (p.photo_urls || '').split(',').map(u => u.trim()).filter(Boolean);
+    box.innerHTML = `
+      <div class="admin-photos-head">
+        <span>Photos (${urls.length}/${MAX_LISTING_PHOTOS})</span>
+        <label class="btn-add-photos ${urls.length >= MAX_LISTING_PHOTOS ? 'disabled' : ''}">+ Add photos
+          <input type="file" accept="image/*" multiple hidden>
+        </label>
+      </div>
+      <div class="admin-photo-grid">
+        ${urls.length ? urls.map((u, i) => `
+          <div class="admin-photo">
+            <a href="${escapeAttr(u)}" target="_blank" rel="noopener"><img src="${escapeAttr(u)}" alt="" loading="lazy"></a>
+            <button type="button" class="ph-remove" data-i="${i}" title="Remove this photo">×</button>
+            <button type="button" class="ph-main ${i === 0 ? 'is-main' : ''}" data-i="${i}">${i === 0 ? 'Main' : 'Make main'}</button>
+          </div>`).join('') : '<span style="font-size:13px; color:#888;">No photos yet.</span>'}
+      </div>
+      <div class="admin-photo-msg"></div>`;
+    const show = (text, ok) => {
+      const msg = box.querySelector('.admin-photo-msg');
+      msg.style.display = 'block';
+      msg.style.color = ok ? 'var(--sign-green)' : '#a4472b';
+      msg.textContent = text;
+    };
+    const save = async (newUrls, okText) => {
+      const { error } = await supabaseClient.from('partners')
+        .update({ photo_urls: newUrls.length ? newUrls.join(',') : null }).eq('id', p.id);
+      if(error){ show('Could not save photos: ' + error.message); return false; }
+      p.photo_urls = newUrls.join(',');
+      renderAdminPhotos(box, p);
+      if(okText) show(okText, true);
+      return true;
+    };
+    box.querySelectorAll('.ph-remove').forEach(b => b.addEventListener('click', () => {
+      if(!confirm('Remove this photo from the listing?')) return;
+      save(urls.filter((_, i) => i !== Number(b.dataset.i)), 'Photo removed.');
+    }));
+    box.querySelectorAll('.ph-main:not(.is-main)').forEach(b => b.addEventListener('click', () => {
+      const i = Number(b.dataset.i);
+      save([urls[i], ...urls.filter((_, k) => k !== i)], 'Main photo updated.');
+    }));
+    box.querySelector('input[type=file]').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if(!files.length) return;
+      if(urls.length + files.length > MAX_LISTING_PHOTOS){
+        show(`That would be ${urls.length + files.length} photos. A listing can have ${MAX_LISTING_PHOTOS}; remove some first or pick fewer.`);
+        return;
+      }
+      const label = box.querySelector('.btn-add-photos');
+      label.classList.add('disabled');
+      const added = [];
+      for(const [n, file] of files.entries()){
+        show(`Resizing and uploading photo ${n + 1} of ${files.length}...`, true);
+        let upload;
+        try { upload = await compressImage(file); }
+        catch(err){
+          if(file.size > 1.5 * 1024 * 1024){
+            show(`"${file.name}" couldn't be resized in this browser. Try a JPEG or PNG.`);
+            label.classList.remove('disabled');
+            if(added.length) await save(urls.concat(added));
+            return;
+          }
+          upload = file;
+        }
+        const path = `admin/${p.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+        const { error } = await supabaseClient.storage.from('listing-photos')
+          .upload(path, upload, { contentType: upload.type || 'image/jpeg' });
+        if(error){
+          show(`Upload failed for "${file.name}": ${error.message}`);
+          label.classList.remove('disabled');
+          if(added.length) await save(urls.concat(added));
+          return;
+        }
+        added.push(supabaseClient.storage.from('listing-photos').getPublicUrl(path).data.publicUrl);
+      }
+      await save(urls.concat(added), `Added ${added.length} photo${added.length === 1 ? '' : 's'}.`);
+    });
+  }
+
   function renderListingCard(p){
       const card = document.createElement('div');
       card.className = 'card';
@@ -849,7 +944,9 @@
           </div>
           <div class="edit-msg" id="addr-msg-${p.id}" style="font-size:12px; margin-top:8px; display:none;"></div>
         </div>
+        <div class="admin-photos"></div>
       `;
+      renderAdminPhotos(card.querySelector('.admin-photos'), p);
       return card;
   }
 
