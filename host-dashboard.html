@@ -81,6 +81,12 @@
   .status.cancelled{background:#f0dcd6; color:var(--red);}
   .status.completed{background:#dbe4ea; color:#3a5f7a;}
   .meta{font-size:13px; color:var(--asphalt); margin-top:6px; line-height:1.7;}
+  .confirm-box{background:#FDF1DC; border:1.5px solid #E8C98A; color:#4a3410; border-radius:12px; padding:14px 16px; margin:14px 0 6px; font-size:14px; line-height:1.55;}
+  .confirm-box a{color:inherit; font-weight:700;}
+  .confirm-box .check-line{display:flex; gap:10px; align-items:flex-start; margin-top:10px; font-size:13px; cursor:pointer;}
+  .confirm-box .check-line input{width:auto; margin-top:3px; flex-shrink:0;}
+  .confirm-box button{margin-top:12px; background:var(--sign-green, #2D6A4F); color:#fff; border:none; border-radius:10px; padding:10px 16px; font-weight:700; cursor:pointer;}
+  .confirm-box .confirm-msg{margin-top:8px; font-size:13px; display:none;}
 
   .edit-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px;}
   .edit-grid > div{min-width:0;}
@@ -417,7 +423,7 @@
   async function init(){
     const { data } = await supabaseClient.auth.getSession();
     if(!data.session){
-      window.location.href = 'host-login.html?return=host-dashboard.html';
+      window.location.href = 'host-login.html?return=' + encodeURIComponent('host-dashboard.html' + location.search);
       return;
     }
 
@@ -532,6 +538,12 @@
       document.getElementById(btn.dataset.tab + '-container').classList.add('active');
     });
   });
+  // ?tab=listings opens that tab (used in links we email to hosts).
+  (function(){
+    const t = new URLSearchParams(location.search).get('tab');
+    const b = t && document.querySelector(`.tab-btn[data-tab="${CSS.escape(t)}"]`);
+    if(b) b.click();
+  })();
 
   async function loadRevenue(){
     const container = document.getElementById('revenue-container');
@@ -682,6 +694,17 @@
           <span class="status ${p.status}">${p.status}</span>
         </div>
         <div class="meta">${p.address}, ${p.city}, ${p.state}</div>
+        ${(p.host_terms_accepted_at || !['pending','waitlist'].includes(p.status)) ? '' : `
+        <div class="confirm-box">
+          <b>We drafted this listing for you from what you sent us.</b>
+          <a href="listing.html?id=${p.id}" target="_blank" rel="noopener">See it the way guests will</a>, change anything below and press Save Changes, then confirm here to send it for review.
+          <label class="check-line"><input type="checkbox" class="c-host-terms">
+            <span>I'm responsible for my property and for following every law, zoning code, permit, HOA rule and tax that applies to hosting overnight guests there. RVnB doesn't check zoning or inspect properties. I agree to the <a href="terms.html#host" target="_blank" rel="noopener">Host Responsibilities in the Terms of Service</a>.</span></label>
+          ${p.stay_type === 'paid' ? `<label class="check-line"><input type="checkbox" class="c-paid-zoning">
+            <span>I've checked my city and county codes (and any HOA or lease), and paid overnight RV parking is allowed at this location. I hold any license or permit they require, and I'm responsible for any taxes on what I charge.</span></label>` : ''}
+          <button type="button" class="btn-confirm-listing">Confirm and send for review</button>
+          <div class="confirm-msg"></div>
+        </div>`}
 
         <div class="edit-grid">
           <div class="full"><label>Property name</label><input type="text" class="f-name" value="${p.business_name}"></div>
@@ -820,6 +843,35 @@
       card.querySelector('.f-stay-type').addEventListener('change', applyPriceMode);
       card.querySelector('.f-multi').addEventListener('change', applyPriceMode);
       applyPriceMode();
+      const confirmBtn = card.querySelector('.btn-confirm-listing');
+      if(confirmBtn) confirmBtn.addEventListener('click', async () => {
+        const box = card.querySelector('.confirm-box');
+        const cmsg = box.querySelector('.confirm-msg');
+        const say = (t, ok) => { cmsg.style.display = 'block'; cmsg.style.color = ok ? '#2D6A4F' : '#a4472b'; cmsg.textContent = t; };
+        if(!box.querySelector('.c-host-terms').checked){ say('Please check the box to agree to the Host Responsibilities.'); return; }
+        const paidBox = box.querySelector('.c-paid-zoning');
+        if(paidBox && !paidBox.checked){ say('Your hookup sites have a price, so please confirm that paid overnight RV parking is allowed at your property.'); return; }
+        confirmBtn.disabled = true;
+        const now = new Date().toISOString();
+        const update = { host_terms_accepted_at: now };
+        if(paidBox) update.paid_zoning_confirmed_at = now;
+        const { error } = await supabaseClient.from('partners').update(update).eq('id', p.id);
+        if(error){ confirmBtn.disabled = false; say('Could not save: ' + error.message); return; }
+        // Let the admin know it's ready to approve.
+        fetch('https://api.web3forms.com/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            access_key: '7e10b2cb-2e39-4f72-b665-924100b8e61e',
+            subject: '✅ Host confirmed their listing — ' + p.business_name,
+            from_name: 'RVnB Website',
+            replyto: currentUser.email,
+            message: `${p.business_name} (${p.city}, ${p.state}) was confirmed by ${currentUser.email} and is ready to approve.\n\nReview it: https://tryrvnb.com/admin.html`
+          })
+        }).catch(() => {});
+        if(paidBox){ card.dataset.paidConfirmedAt = now; const f = card.querySelector('.f-paid-confirm'); if(f) f.checked = true; }
+        box.innerHTML = '<b>Thanks! Your listing is sent for review.</b> We\'ll email you as soon as it\'s live.';
+      });
       container.appendChild(card);
       wireChipToggles(card);
     });

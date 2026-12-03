@@ -910,6 +910,7 @@
               <b>${p.address}, ${p.city}, ${p.state}</b><br>
               ${p.business_type || '—'} · ${p.spots_available} spot(s) · ${rvnbPriceLabel(p, 'FREE STAY')}<br>
               Check-in ${formatTime12hr(p.arrival_time)} · Check-out ${formatTime12hr(p.departure_time)}<br>
+              ${!['pending','waitlist'].includes(p.status) ? '' : !p.host_id ? '<span style="color:#a4472b; font-weight:700;">No host account linked yet</span><br>' : p.host_terms_accepted_at ? `Host confirmed ${new Date(p.host_terms_accepted_at).toLocaleDateString()}<br>` : '<span style="color:#a4472b; font-weight:700;">Waiting for the host to confirm</span><br>'}
               ${p.contact_name ? 'Contact: ' + p.contact_name + (p.contact_email ? ' (' + p.contact_email + ')' : '') : ''}
               ${p.referral_code ? `<br>Rep code: <b>${escapeHtml(p.referral_code)}</b>${p.rep_id ? '' : ' (no active rep has this code)'}` : ''}
             </div>
