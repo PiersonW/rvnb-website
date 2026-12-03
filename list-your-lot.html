@@ -821,40 +821,45 @@
   // Compresses a photo client-side before upload — resizes to a reasonable max
   // dimension and re-encodes as JPEG at moderate quality. Runs entirely in the
   // browser via Canvas, no external library or server round-trip needed.
-  function compressImage(file, maxDimension = 1600, quality = 0.8){
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      const reader = new FileReader();
-
-      reader.onload = (e) => { img.src = e.target.result; };
-      reader.onerror = reject;
-
-      img.onload = () => {
-        let { width, height } = img;
-        if(width > maxDimension || height > maxDimension){
-          if(width > height){
-            height = Math.round(height * (maxDimension / width));
-            width = maxDimension;
-          } else {
-            width = Math.round(width * (maxDimension / height));
-            height = maxDimension;
-          }
+  function compressImage(file, maxDimension = 1280, quality = 0.75){
+    // Shrinks a photo in the browser before upload: longest side 1280px, JPEG.
+    // createImageBitmap decodes more formats (and honors EXIF rotation) than
+    // <img>; fall back to <img> for older browsers.
+    const draw = (source, w, h) => new Promise((resolve, reject) => {
+      let width = w, height = h;
+      if(width > maxDimension || height > maxDimension){
+        const scale = maxDimension / Math.max(width, height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(source, 0, 0, width, height);
+      canvas.toBlob((blob) => {
+        if(!blob){ reject(new Error('Image compression failed')); return; }
+        // Already small and smaller than our version? Keep the original JPEG.
+        if(file.type === 'image/jpeg' && file.size <= blob.size && w <= maxDimension && h <= maxDimension){
+          resolve(file); return;
         }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-
-        canvas.toBlob((blob) => {
-          if(!blob){ reject(new Error('Image compression failed')); return; }
-          resolve(new File([blob], file.name.replace(/\.(png|heic|heif)$/i, '.jpg'), { type: 'image/jpeg' }));
-        }, 'image/jpeg', quality);
-      };
-      img.onerror = () => reject(new Error('Could not read image file'));
-
-      reader.readAsDataURL(file);
+        resolve(new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+      }, 'image/jpeg', quality);
     });
+    if(window.createImageBitmap){
+      return createImageBitmap(file, { imageOrientation: 'from-image' })
+        .then(bmp => draw(bmp, bmp.width, bmp.height))
+        .catch(() => viaImg());
+    }
+    return viaImg();
+    function viaImg(){
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); draw(img, img.naturalWidth, img.naturalHeight).then(resolve, reject); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read image file')); };
+        img.src = url;
+      });
+    }
   }
 
   async function geocode(address, city, state){
@@ -939,7 +944,13 @@
       try{
         uploadFile = await compressImage(file);
       } catch(err){
-        console.error('Compression failed, uploading original:', err.message);
+        console.error('Compression failed:', err.message);
+        if(file.size > 1.5 * 1024 * 1024){
+          showMsg(`"${file.name}" couldn't be resized in this browser. Please choose a JPEG or PNG photo.`, 'error');
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit for review';
+          return;
+        }
       }
 
       submitBtn.textContent = 'Uploading photos...';
